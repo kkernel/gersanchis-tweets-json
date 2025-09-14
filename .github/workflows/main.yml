@@ -1,0 +1,66 @@
+name: Update Tweets JSON
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'   # Каждые 5 минут
+  workflow_dispatch:        # Можно запустить вручную
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Puppeteer
+        run: |
+          npm init -y
+          npm install puppeteer
+
+      - name: Fetch tweets and save to JSON
+        run: |
+          cat > fetch-tweets.js << 'EOL'
+const puppeteer = require('puppeteer');
+
+(async () => {
+  const browser = await puppeteer.launch({ headless: true });
+  const page = await browser.newPage();
+
+  // Маскируемся под браузер
+  await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36');
+
+  await page.goto('https://x.com/gersanchis', { waitUntil: 'networkidle2', timeout: 15000 });
+
+  // Ждём появления твитов
+  await page.waitForSelector('article[data-testid="tweet"]', { timeout: 10000 });
+
+  const tweets = await page.$$eval('article[data-testid="tweet"]', articles => {
+    return articles.slice(0, 10).map(article => {
+      const text = article.querySelector('[data-testid="tweetText"]')?.textContent.trim() || '';
+      const link = article.querySelector('a[href*="/status/"]')?.href || '';
+      const time = article.querySelector('time')?.datetime || '';
+
+      return { title: text, link, pubDate: time };
+    }).filter(t => t.title);
+  });
+
+  await browser.close();
+
+  const json = JSON.stringify(tweets, null, 2);
+  require('fs').writeFileSync('tweets.json', json);
+})();
+EOL
+
+          node fetch-tweets.js
+
+      - name: Commit and push
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add tweets.json
+          git commit -m "Update tweets" || echo "No changes to commit"
+          git push
